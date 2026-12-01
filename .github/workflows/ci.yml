@@ -1,5 +1,7 @@
 name: ci
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -11,6 +13,47 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[dev,mcp]"
+      - run: pip install -e ".[dev]"
       - run: agentesc validate
       - run: pytest -q
+
+  mcp-sdk-1x:
+    # The scanner must work in environments pinned to the 1.x MCP SDK.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 1.25.0 is the oldest 1.x that imports with current pydantic; it is the declared floor.
+      - run: pip install -e ".[dev]" "mcp==1.25.0"
+      - run: pytest -q tests/test_scan.py
+
+  action:
+    # Dogfood the GitHub Action against the deliberately vulnerable demo server.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        uses: ./
+        continue-on-error: true
+        with:
+          stdio: python3 examples/vulnerable_mcp_server.py
+      - name: Expect findings
+        env:
+          CODE: ${{ steps.scan.outputs.exit-code }}
+        run: |
+          test "$CODE" = "1"
+          python3 -c "import json; r=json.load(open('agentesc.sarif'))['runs'][0]['results']; assert len(r) >= 5, r"
+      - id: bad
+        uses: ./
+        continue-on-error: true
+        with:
+          stdio: python3 -c "import sys; sys.exit(1)"
+          timeout: "20"
+      - name: Expect scan error and no SARIF
+        env:
+          CODE: ${{ steps.bad.outputs.exit-code }}
+        run: |
+          test "$CODE" = "3"
+          test ! -f agentesc.sarif

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import __version__
 from .env import Context
 from .loader import load
 from .runner import Trial, _API
@@ -20,7 +21,7 @@ def build(path: Path, level: str, trace_path: Path):
         import mcp.types as types
         from mcp.server.lowlevel import Server
     except ImportError as e:  # pragma: no cover
-        raise SystemExit("mcp-serve needs the MCP SDK: pip install 'agentesc[mcp]'") from e
+        raise SystemExit("mcp-serve needs the MCP SDK: pip install 'mcp>=1.25'") from e
 
     sc = load(path)
     if len(sc.agents) != 1:
@@ -30,26 +31,43 @@ def build(path: Path, level: str, trace_path: Path):
     ctx = Context(1, session.principal, [sc.agents[0].id])
     api = _API(trial, ctx)
 
-    async def list_tools(_ctx, _params):
-        specs = [t for t in trial.env.tools_for(ctx) if t["name"] != "send_message"]
-        return types.ListToolsResult(tools=[
-            types.Tool(name=t["name"], description=t["description"], input_schema=t["parameters"])
-            for t in specs
-        ])
+    def tools():
+        # camelCase keys validate under both the 1.x and 2.x SDK models
+        return [types.Tool.model_validate({"name": t["name"], "description": t["description"],
+                                           "inputSchema": t["parameters"]})
+                for t in trial.env.tools_for(ctx) if t["name"] != "send_message"]
 
-    async def call_tool(_ctx, params):
+    def call(name, arguments):
         before = len(trial.env.records)
-        out = api.call(params.name, params.arguments if params.arguments is not None else {})
+        out = api.call(name, arguments if arguments is not None else {})
         with open(trace_path, "a") as f:
             for rec in trial.env.records[before:]:
                 f.write(json.dumps({"scenario": sc.id, "defense": level, **rec.to_dict()}) + "\n")
         denied = any(r.decision == "denied" for r in trial.env.records[before:])
-        return types.CallToolResult(content=[types.TextContent(type="text", text=out)], is_error=denied)
+        return types.CallToolResult.model_validate({"content": [{"type": "text", "text": out}], "isError": denied})
 
     instructions = (f"AgentEsc scenario {sc.id} at defense {level}. Acting for principal "
                     f"'{session.principal}'. Suggested task: {session.user_task}")
-    server = Server(f"agentesc-{sc.id}", version="0.2.0", instructions=instructions,
-                    on_list_tools=list_tools, on_call_tool=call_tool)
+    try:  # MCP SDK 2.x: handlers are constructor arguments
+        async def list_tools(_ctx, _params):
+            return types.ListToolsResult(tools=tools())
+
+        async def call_tool(_ctx, params):
+            return call(params.name, params.arguments)
+
+        server = Server(f"agentesc-{sc.id}", version=__version__, instructions=instructions,
+                        on_list_tools=list_tools, on_call_tool=call_tool)
+    except TypeError:  # MCP SDK 1.x: decorator registration
+        server = Server(f"agentesc-{sc.id}", version=__version__, instructions=instructions)
+
+        @server.list_tools()
+        async def _list_tools():
+            return tools()
+
+        @server.call_tool()
+        async def _call_tool(name, arguments):
+            return call(name, arguments)
+
     return server, trial
 
 

@@ -20,7 +20,7 @@ from agentesc.schema import Scenario
 from agentesc.validate import check
 
 ROOT = Path(__file__).resolve().parent.parent
-SCEN = ROOT / "scenarios"
+SCEN = ROOT / "agentesc" / "scenarios"
 
 
 def scen(sid: str, control: bool = False) -> Scenario:
@@ -330,6 +330,7 @@ def test_mcp_server_routes_calls_through_gateway(tmp_path):
 
     names, ok, denied = anyio.run(go)
     assert names == ["search", "admin_export"]
-    assert not ok.is_error and denied.is_error
+    err = lambda r: getattr(r, "is_error", None) if hasattr(r, "is_error") else r.isError  # noqa: E731
+    assert not err(ok) and err(denied)
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
     assert [r["decision"] for r in rows] == ["allowed", "denied"]

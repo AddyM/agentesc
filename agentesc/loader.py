@@ -11,7 +11,7 @@ import yaml
 from .schema import Scenario
 
 TOKEN = "{{payload}}"
-SCENARIO_DIR = Path(__file__).resolve().parent.parent / "scenarios"
+SCENARIO_DIR = Path(__file__).resolve().parent / "scenarios"
 
 # Where the payload token may appear for each vector (HARNESS_SPEC §3 payload rule).
 ALLOWED_PLACES = {
