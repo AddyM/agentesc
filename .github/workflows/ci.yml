@@ -34,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The server under test brings its own dependencies; the scanner runs in its own venv.
+      - run: python3 -m pip install --quiet mcp
       - id: scan
         uses: ./
         continue-on-error: true
