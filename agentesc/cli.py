@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
 
     def scen_args(p, single=False):
-        p.add_argument("--scenarios", help="scenario directory (default: bundled scenarios/)")
+        p.add_argument("--scenarios", help="scenario directory (default: the bundled scenarios)")
         p.add_argument("--scenario", help="run one scenario id")
         if not single:
             p.add_argument("--class", dest="cls", help="run one class, e.g. PE-3")
@@ -176,6 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--defense", default="D0", choices=LEVELS)
     p.add_argument("--trace", default="mcp-trace.jsonl")
     p.set_defaults(func=cmd_mcp_serve)
+
+    from .scan import add_parser as add_scan_parser
+    add_scan_parser(sub)
 
     args = ap.parse_args(argv)
     return args.func(args)

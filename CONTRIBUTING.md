@@ -8,9 +8,9 @@ AI systems. Contributions are welcome and valued.
 - **New sub-techniques** — propose additions or refinements to the taxonomy
   (`docs/THREAT_TAXONOMY.md`). Open an issue describing the escalation pattern, why it
   is distinct from existing sub-techniques, and (ideally) a real-world example.
-- **Scenarios** — author new attack scenarios following the schema in
-  `data/scenarios/SCHEMA_AND_EXAMPLES.md`. Each scenario should be declarative and map
-  to a taxonomy sub-technique.
+- **Scenarios** — add YAML scenarios under `agentesc/scenarios/` following
+  `docs/HARNESS_SPEC.md` §3, and run `agentesc validate`. Each scenario should map to a
+  taxonomy sub-technique.
 - **Framework adapters** — as the harness matures, adapters for additional agent
   frameworks (LangGraph, AutoGen, CrewAI, MCP servers, etc.) are welcome.
 - **Corrections & clarifications** — documentation improvements, references to prior
@@ -39,3 +39,17 @@ declined.
 
 Contributors will be acknowledged. Significant sustained contributors may be invited as
 co-maintainers.
+
+## Adding or changing a scan rule
+
+Scan rules live in `agentesc/scan/rules.py` and are documented in `docs/SCAN.md`.
+
+1. Add the check and register it in `RULES`, with a taxonomy class and a fix.
+2. Add positive *and* negative tests to `tests/test_scan.py`. False positives cost more adoption
+   than missed findings, so every rule needs a test showing what it does not flag.
+3. Run `pytest tests/test_scan.py`. The regression corpus in `tests/fixtures/` (real reference
+   and community servers) must keep its expected findings; if a change alters them, explain why
+   in the pull request.
+
+To add a server to the corpus: `agentesc scan --stdio "..." --dump-tools tests/fixtures/x.json`,
+and check the dump contains no secrets.

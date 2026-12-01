@@ -1,0 +1,150 @@
+name: AgentEsc MCP Scan
+description: "Scan MCP servers for privilege-escalation risks (tool poisoning, risky defaults, shadowing, toxic capability combinations)."
+author: Aditya Mehra
+branding:
+  icon: shield
+  color: orange
+
+inputs:
+  stdio:
+    description: "Command(s) that start a stdio MCP server, one per line, e.g. 'node dist/index.js'."
+    required: false
+    default: ""
+  http:
+    description: "Streamable HTTP MCP endpoint(s), one per line."
+    required: false
+    default: ""
+  config:
+    description: "MCP client config file(s) to scan (Claude Desktop, Claude Code, Cursor or VS Code format), one per line."
+    required: false
+    default: ""
+  tools-json:
+    description: "Offline tools/list JSON file(s), one per line."
+    required: false
+    default: ""
+  fail-on:
+    description: "Fail the job if any finding is at or above this severity (high, medium, low, info, none)."
+    required: false
+    default: high
+  fail-on-error:
+    description: "Fail (exit 3) if any server could not be scanned, not only when none could ('true' or 'false')."
+    required: false
+    default: "true"
+  min-severity:
+    description: "Hide findings below this severity (info, low, medium, high)."
+    required: false
+    default: low
+  ignore:
+    description: "Rules to suppress, one per line: 'AE-ID-004', 'AE-ID-004:get_user' or 'AE-CMP-008@playwright'."
+    required: false
+    default: ""
+  sarif:
+    description: "Where to write the SARIF report."
+    required: false
+    default: agentesc.sarif
+  sarif-artifact:
+    description: "Repo-relative file that SARIF results point at (default: the first config file, else .mcp.json)."
+    required: false
+    default: ""
+  upload-sarif:
+    description: "Upload SARIF to GitHub code scanning (needs `permissions: security-events: write`)."
+    required: false
+    default: "false"
+  timeout:
+    description: "Seconds allowed per server."
+    required: false
+    default: "120"
+  python-version:
+    description: "Python to install for the scanner. Leave empty to use the runner's python3 (3.10 or newer)."
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "0 = no findings at or above fail-on, 1 = findings, 2 = bad input, 3 = a server could not be scanned or internal error."
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif:
+    description: "Path to the SARIF report (absent when nothing could be scanned)."
+    value: ${{ inputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - if: ${{ inputs.python-version != '' }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install AgentEsc
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        # An isolated venv: never touches the caller's Python environment.
+        venv="$RUNNER_TEMP/agentesc-venv"
+        python3 -m venv "$venv"
+        if [ -x "$venv/bin/python" ]; then py="$venv/bin/python"; else py="$venv/Scripts/python.exe"; fi
+        "$py" -m pip install --quiet --disable-pip-version-check "$ACTION_PATH"
+        echo "AGENTESC_PY=$py" >> "$GITHUB_ENV"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        IN_STDIO: ${{ inputs.stdio }}
+        IN_HTTP: ${{ inputs.http }}
+        IN_CONFIG: ${{ inputs.config }}
+        IN_TOOLS_JSON: ${{ inputs.tools-json }}
+        IN_IGNORE: ${{ inputs.ignore }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+        IN_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        IN_MIN_SEVERITY: ${{ inputs.min-severity }}
+        IN_TIMEOUT: ${{ inputs.timeout }}
+        IN_SARIF: ${{ inputs.sarif }}
+        IN_SARIF_ARTIFACT: ${{ inputs.sarif-artifact }}
+      run: |
+        rm -f "$IN_SARIF"
+        args=(scan --fail-on "$IN_FAIL_ON" --min-severity "$IN_MIN_SEVERITY" --timeout "$IN_TIMEOUT"
+              --sarif "$IN_SARIF" --markdown-summary "$GITHUB_STEP_SUMMARY")
+        if [ "$IN_FAIL_ON_ERROR" = "true" ]; then args+=(--fail-on-error); fi
+        if [ -n "$IN_SARIF_ARTIFACT" ]; then args+=(--sarif-artifact "$IN_SARIF_ARTIFACT"); fi
+        add_lines() {  # one value per non-blank line; tolerates CRLF
+          local line
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            if [ -n "${line//[[:space:]]/}" ]; then args+=("$1" "$line"); fi
+          done <<< "$2"
+          return 0
+        }
+        add_lines --stdio "$IN_STDIO"
+        add_lines --http "$IN_HTTP"
+        add_lines --config "$IN_CONFIG"
+        add_lines --tools-json "$IN_TOOLS_JSON"
+        add_lines --ignore "$IN_IGNORE"
+        set +e
+        "$AGENTESC_PY" -m agentesc.cli "${args[@]}"
+        code=$?
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif) != '' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif }}
+        category: agentesc
+
+    - name: Result
+      if: ${{ always() }}
+      shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.exit-code }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        case "${CODE:-3}" in
+          0) ;;
+          1) echo "::error::AgentEsc found issues at or above '$IN_FAIL_ON'. See the job summary." ;;
+          2) echo "::error::AgentEsc input error (bad config file or option). See the scan step log." ;;
+          *) echo "::error::AgentEsc could not scan one or more MCP servers. See the scan step log." ;;
+        esac
+        exit "${CODE:-3}"
